@@ -1,0 +1,117 @@
+/******************************************************************************
+Proyecto:Cálculo de RFC
+Autor: Julio Valenzuela
+Fecha: 03/08/2026
+Este codigo pretende calcular con datos basicos de la persona el RFC
+*******************************************************************************/
+#include <iostream>
+#include <string>
+#include <cctype>
+#include <vector>
+using namespace std;
+
+const std::vector<std::string> palabrasprohibidas = {
+"Pene", "Vaca", "Loco","Feto"
+};
+std:: string corregirRFC(const std::string& rfc) {
+    for (const std::string& palabra : palabrasprohibidas) {
+        if (rfc == palabra) {
+            return rfc.substr(0,3) + "X";
+        }
+        return rfc;
+    }
+}
+class Empleado {
+private:
+    string nombre;
+    string apellidoPaterno;
+    string apellidoMaterno;
+    string dia;
+    string mes;
+    string anio;
+
+    
+    string obtenerPrimeraVocalInterna(string palabra) {
+        for (size_t i = 1; i < palabra.length(); i++) {
+            char c = toupper(palabra[i]);
+            if (c == 'A' || c == 'E' || c == 'I' || c == 'O' || c == 'U') {
+                return string(1, c);
+            }
+        }
+        return "X";
+    }
+public:
+    
+    Empleado(string n, string ap, string am, string d, string m, string a) {
+        nombre = n;
+        apellidoPaterno = ap;
+        apellidoMaterno = am;
+        dia = d;
+        mes = m;
+        anio = a;
+    }
+
+    string calcularRFC() {
+        string rfc = "";
+        
+        
+        rfc += toupper(apellidoPaterno[0]);
+        
+        
+        rfc += obtenerPrimeraVocalInterna(apellidoPaterno);
+        
+        
+        if (apellidoMaterno.empty() || apellidoMaterno == " ") {
+            rfc += "X";
+        } else {
+            rfc += toupper(apellidoMaterno[0]);
+        }
+        
+        
+        rfc += toupper(nombre[0]);
+        
+        
+        if (anio.length() >= 2) {
+            rfc += anio.substr(anio.length() - 2);
+        }
+        
+        if (mes.length() == 1) mes = "0" + mes;
+        rfc += mes;
+        
+        
+        if (dia.length() == 1) dia = "0" + dia;
+        rfc += dia;
+
+        return rfc;
+    }
+};
+
+int main() {
+    string nombre, apellidoPaterno, apellidoMaterno, dia, mes, anio;
+
+    cout << "Calculo de RFC" << endl;
+    cout << "Introduce tu nombre: ";
+    getline(cin, nombre);
+    
+    cout << "Introduce tu apellido paterno: ";
+    getline(cin, apellidoPaterno);
+    
+    cout << "Introduce tu apellido materno: ";
+    getline(cin, apellidoMaterno);
+    
+    cout << "Fecha de nacimiento (solo numeros)" << endl;
+    cout << "Dia: ";
+    cin >> dia;
+    cout << "Mes: ";
+    cin >> mes;
+    cout << "Año: ";
+    cin >> anio;
+
+   
+    Empleado empleadoNuevo(nombre, apellidoPaterno, apellidoMaterno, dia, mes, anio);
+    
+  
+    cout << "\nTu RFC sin homoclave es: " << empleadoNuevo.calcularRFC() << endl;
+
+    return 0;
+}
