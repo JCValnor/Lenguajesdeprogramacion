@@ -1,0 +1,34 @@
+/******************************************************************************
+
+Proyecto: Operaciones Básicas en C++
+Nombre del Programador: Julio Valenzuela
+Fecha: 03/08/2026
+Este codigo realiza operaciones basicas como suma, resta, multiplicacion y division
+
+*******************************************************************************/
+#include <iostream>
+#include <iomanip>
+
+using namespace std;
+
+int main() {
+    double num1, num2;
+
+    cout << "Introduce el valor del primer numero: ";
+    cin >> num1;
+
+    cout << "Introduce el valor del segundo numero: ";
+    cin >> num2;
+
+  
+    cout << fixed << setprecision(6);
+
+    
+  printf("La suma es: %.1f\n", num1+num2);
+printf("La resta es: %.1f\n", num1-num2);
+printf("La multiplicacion es: %.1f\n", num1*num2);
+printf("La division es: %.1f\n", num1/num2);
+    
+
+    return 0;
+}
