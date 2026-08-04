@@ -1,0 +1,32 @@
+/******************************************************************************
+Proyecto: Cálculo de edad en C++
+Nombre del Programador: Julio Valenzuela
+Fecha: 03/08/2026
+Este codigo realiza la distincion si una persona es mayor de edad o no
+************************************************************************/
+
+#include <iostream>
+#include <string>
+
+using namespace std;
+
+int main() {
+    string nombre;
+    int edad;
+
+    // Solicitud de datos
+    cout << "Ingresa tu nombre: ";
+    getline(cin, nombre);
+
+    cout << "Ingresa tu edad: ";
+    cin >> edad;
+
+    // Evaluación de la edad
+    if (edad >= 18) {
+        cout << "Bienvenido " << nombre << ", Eres mayor de edad" << endl;
+    } else {
+        cout << "Bienvenido " << nombre << ", Eres menor de edad" << endl;
+    }
+
+    return 0;
+}
