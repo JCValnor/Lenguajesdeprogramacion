@@ -1,0 +1,240 @@
+#ifdef _WIN32
+#include <windows.h>
+#endif
+#include <sql.h>
+#include <sqlext.h>
+#include <iostream>
+#include <iomanip>
+#include <string>
+#include <vector>
+#include <algorithm>
+#include <stdexcept>
+#include <cctype>
+#include <initializer_list>
+
+using namespace std;
+using Fila = vector<string>;
+struct Tabla { Fila encabezados; vector<Fila> filas; };
+
+void verificar(SQLRETURN r, SQLSMALLINT tipo, SQLHANDLE h,
+               const string& operacion) {
+    if (SQL_SUCCEEDED(r)) return;
+    string error = operacion;
+    SQLCHAR estado[6], mensaje[1024];
+    SQLINTEGER codigo; SQLSMALLINT longitud;
+    for (SQLSMALLINT i = 1; h && SQL_SUCCEEDED(SQLGetDiagRecA(
+         tipo, h, i, estado, &codigo, mensaje, sizeof(mensaje),
+         &longitud)); ++i) {
+        error += "\n[" + string((char*)estado) + "] " + (char*)mensaje;
+    }
+    throw runtime_error(error);
+}
+
+class Conexion {
+    SQLHENV env = SQL_NULL_HENV;
+    SQLHDBC dbc = SQL_NULL_HDBC;
+    bool abierta = false;
+public:
+    ~Conexion() {
+        if (abierta) SQLDisconnect(dbc);
+        if (dbc) SQLFreeHandle(SQL_HANDLE_DBC, dbc);
+        if (env) SQLFreeHandle(SQL_HANDLE_ENV, env);
+    }
+    void abrir() {
+        verificar(SQLAllocHandle(SQL_HANDLE_ENV, SQL_NULL_HANDLE, &env),
+                  SQL_HANDLE_ENV, env, "Crear entorno");
+        verificar(SQLSetEnvAttr(env, SQL_ATTR_ODBC_VERSION,
+                  (SQLPOINTER)SQL_OV_ODBC3, 0), SQL_HANDLE_ENV, env, "ODBC 3");
+        verificar(SQLAllocHandle(SQL_HANDLE_DBC, env, &dbc),
+                  SQL_HANDLE_ENV, env, "Crear conexion");
+        SQLCHAR cadena[] =
+            "DRIVER={ODBC Driver 17 for SQL Server};"
+            "SERVER=Jc\\SQLEXPRESS;"
+            "DATABASE=EmpresaUNI;Trusted_Connection=yes;";
+        verificar(SQLDriverConnectA(dbc, NULL, cadena, SQL_NTS,
+                  NULL, 0, NULL, SQL_DRIVER_NOPROMPT),
+                  SQL_HANDLE_DBC, dbc, "Conectar a EmpresaUNI");
+        abierta = true;
+    }
+    Tabla consultar(const string& sql) {
+        struct Sentencia {
+            SQLHSTMT h = SQL_NULL_HSTMT;
+            ~Sentencia() { if (h) SQLFreeHandle(SQL_HANDLE_STMT, h); }
+        } s;
+        verificar(SQLAllocHandle(SQL_HANDLE_STMT, dbc, &s.h),
+                  SQL_HANDLE_DBC, dbc, "Crear consulta");
+        vector<SQLCHAR> texto(sql.begin(), sql.end()); texto.push_back(0);
+        verificar(SQLExecDirectA(s.h, texto.data(), SQL_NTS),
+                  SQL_HANDLE_STMT, s.h, sql);
+        Tabla t; SQLSMALLINT cols = 0;
+        verificar(SQLNumResultCols(s.h, &cols), SQL_HANDLE_STMT, s.h, "Columnas");
+        for (SQLUSMALLINT i = 1; i <= cols; ++i) {
+            SQLCHAR nombre[256] = {}; SQLSMALLINT len;
+            verificar(SQLDescribeColA(s.h, i, nombre, sizeof(nombre), &len,
+                      NULL, NULL, NULL, NULL), SQL_HANDLE_STMT, s.h, "Encabezado");
+            t.encabezados.push_back((char*)nombre);
+        }
+        // Leer cada registro real y todos sus campos.
+        SQLRETURN r;
+        while ((r = SQLFetch(s.h)) != SQL_NO_DATA) {
+            verificar(r, SQL_HANDLE_STMT, s.h, "Leer fila");
+            Fila fila;
+            for (SQLUSMALLINT i = 1; i <= cols; ++i) {
+                string valor; SQLLEN indicador; SQLRETURN dato;
+                do {
+                    char buf[512] = {};
+                    dato = SQLGetData(s.h, i, SQL_C_CHAR, buf, sizeof(buf), &indicador);
+                    if (dato == SQL_NO_DATA) break;
+                    verificar(dato, SQL_HANDLE_STMT, s.h, "Leer campo");
+                    if (indicador == SQL_NULL_DATA) { valor = "NULL"; break; }
+                    valor += buf;
+                } while (dato == SQL_SUCCESS_WITH_INFO);
+                fila.push_back(valor);
+            }
+            t.filas.push_back(fila);
+        }
+        return t;
+    }
+};
+
+void imprimir(const string& titulo, const Tabla& t) {
+    vector<size_t> anchos;
+    for (size_t i = 0; i < t.encabezados.size(); ++i) {
+        size_t ancho = t.encabezados[i].size();
+        for (const auto& f : t.filas) ancho = max(ancho, f[i].size());
+        anchos.push_back(ancho);
+    }
+    auto borde = [&]() {
+        cout << '+';
+        for (auto a : anchos) cout << string(a + 2, '-') << '+';
+        cout << '\n';
+    };
+    auto mostrar = [&](const Fila& f) {
+        cout << '|';
+        for (size_t i = 0; i < f.size(); ++i)
+            cout << ' ' << left << setw((int)anchos[i]) << f[i] << " |";
+        cout << '\n';
+    };
+    cout << "\n" << titulo << '\n';
+    borde(); mostrar(t.encabezados); borde();
+    for (const auto& f : t.filas) mostrar(f);
+    if (!t.filas.empty()) borde();
+    cout << "Registros: " << t.filas.size() << '\n';
+}
+
+string normalizar(string s) {
+    string r;
+    for (unsigned char c : s) if (isalnum(c)) r += (char)tolower(c);
+    return r;
+}
+int columna(const Tabla& t, initializer_list<const char*> nombres) {
+    for (auto n : nombres)
+        for (size_t i = 0; i < t.encabezados.size(); ++i)
+            if (normalizar(t.encabezados[i]) == normalizar(n)) return (int)i;
+    return -1;
+}
+int exigir(const Tabla& t, initializer_list<const char*> nombres) {
+    int i = columna(t, nombres);
+    if (i < 0) throw runtime_error(string("Columna no localizada: ") + *nombres.begin() +
+        ". Revisa los encabezados y los alias de reporte().");
+    return i;
+}
+string clave(string s) {
+    if (!s.empty() && s.find_first_not_of("0123456789") == string::npos) {
+        size_t i = s.find_first_not_of('0');
+        return i == string::npos ? "0" : s.substr(i);
+    }
+    return s;
+}
+string fechaReporte(string s) {
+    if (s.size() >= 10 && s[4] == '-' && s[7] == '-')
+        return s.substr(8,2) + "/" + s.substr(5,2) + "/" + s.substr(0,4);
+    return s;
+}
+
+struct Empleado {
+    Fila datos;
+    virtual string tipo() const { return "No"; }
+    virtual ~Empleado() {}
+    Fila registro() const { Fila f = datos; f.push_back(tipo()); return f; }
+};
+struct Directivo : Empleado {
+    string centroSupervisado, combustible;
+    string tipo() const override { return "Si"; }
+};
+
+Tabla reporte(const Tabla& e, const Tabla& d, const Tabla& c) {
+    int id = exigir(e,{"NumeroEmpleado","NumEmpleado","IdEmpleado","NoEmpleado"});
+    int nom = exigir(e,{"Nombre","Nombres"});
+    int ap = exigir(e,{"ApellidoPaterno","ApPaterno","Paterno"});
+    int am = exigir(e,{"ApellidoMaterno","ApMaterno","Materno"});
+    int fn = exigir(e,{"FechaNacimiento","FechaNac","Nacimiento"});
+    int rfc = exigir(e,{"RFC"});
+    int ce = exigir(e,{"NumeroCentro","NumCentro","IdCentro","CentroTrabajo","CentroDeTrabajo","Centro","ClaveCentro","CentroID"});
+    int pu = exigir(e,{"DescripcionPuesto","DescripcionDelPuesto","Descripcion","Puesto"});
+    int es = columna(e,{"EsDirectivo","Directivo"});
+    int cc = exigir(c,{"NumeroCentro","NumCentro","IdCentro","ClaveCentro","CentroID"});
+    int cn = exigir(c,{"NombreCentro","NombreDeCentro","Nombre","Centro"});
+    int di = exigir(d,{"NumeroEmpleado","NumEmpleado","IdEmpleado","NoEmpleado"});
+    int ds = columna(d,{"CentroSupervisado","CentroSupervisa","NumeroCentroSupervisa","CentroQueSupervisa","NumeroCentro"});
+    int dc = columna(d,{"ApoyoCombustible","PrestacionCombustible","Combustible"});
+    Tabla t; t.encabezados = {"No. empleado","Nombre completo","Nacimiento","RFC",
+        "Nombre de centro","Descripcion puesto","Es directivo?"};
+    for (const auto& f : e.filas) {
+        string centro = "[Centro no localizado]";
+        for (const auto& x : c.filas)
+            if (clave(x[cc]) == clave(f[ce]) || x[cn] == f[ce]) { centro = x[cn]; break; }
+        const Fila* dir = nullptr;
+        for (const auto& x : d.filas) if (clave(x[di]) == clave(f[id])) { dir = &x; break; }
+        string bandera = es < 0 ? "" : normalizar(f[es]);
+        bool directivo = dir != nullptr || bandera == "1" || bandera == "true" || bandera == "si";
+        Empleado normal; Directivo especial;
+        Empleado& persona = directivo ? static_cast<Empleado&>(especial) : normal;
+        persona.datos = {f[id], f[nom]+" "+f[ap]+" "+f[am], fechaReporte(f[fn]), f[rfc], centro, f[pu]};
+        if (dir) {
+            if (ds >= 0) especial.centroSupervisado = (*dir)[ds];
+            if (dc >= 0) especial.combustible = (*dir)[dc];
+        }
+        t.filas.push_back(persona.registro());
+    }
+    return t;
+}
+
+void demo(Tabla& e, Tabla& d, Tabla& c) {
+    c = {{"NumeroCentro","NombreCentro","Ciudad"}, {
+        {"000201","Tiendas Angel Flores Ropa","Culiacan"},
+        {"000202","Tiendas Angel Flores Muebles","Culiacan"},
+        {"000203","Tiendas Angel Flores Cajas","Culiacan"},
+        {"049001","La Primavera Ropa","Culiacan"},
+        {"049002","La Primavera Muebles","Culiacan"},
+        {"049003","La Primavera Cajas","Culiacan"}}};
+    e = {{"NumeroEmpleado","Nombre","ApellidoPaterno","ApellidoMaterno","FechaNacimiento","RFC","NumeroCentro","Puesto","DescripcionPuesto","EsDirectivo"}, {
+        {"1","Jesus","Vega","Castro","1988-03-26","VECJ880326XXX","000201","Vendedor","Vendedor","0"},
+        {"2","Jose","Lopez","Perez","1980-01-01","LOPJ800101XXX","049003","Gerente","Gerente","1"}}};
+    d = {{"NumeroEmpleado","CentroSupervisado","ApoyoCombustible"}, {{"2","049003","1"}}};
+}
+int main(int argc, char** argv) {
+    SetConsoleOutputCP(1252);
+    try {
+        Tabla e, d, c;
+        if (argc == 2 && string(argv[1]) == "--demo") {
+            cout << "EMPRESA UNI | DEMOSTRACION (sin SQL Server)\n";
+            demo(e,d,c);
+        } else if (argc == 1) {
+            Conexion bd; bd.abrir();
+            cout << "EMPRESA UNI | Conexion exitosa a EmpresaUNI\n";
+            e = bd.consultar("SELECT * FROM Empleados"); imprimir("TABLA EMPLEADOS", e);
+            d = bd.consultar("SELECT * FROM Directivos"); imprimir("TABLA DIRECTIVOS", d);
+            c = bd.consultar("SELECT * FROM Centros"); imprimir("TABLA CENTROS", c);
+            imprimir("REPORTE GENERAL DE EMPLEADOS", reporte(e,d,c));
+            return 0;
+        } else { cerr << "Uso: actividad3 [--demo]\n"; return 2; }
+        imprimir("TABLA EMPLEADOS", e);
+        imprimir("TABLA DIRECTIVOS", d);
+        imprimir("TABLA CENTROS", c);
+        imprimir("REPORTE GENERAL DE EMPLEADOS", reporte(e,d,c));
+        return 0;
+    } catch (const exception& ex) {
+        cerr << "Error: " << ex.what() << '\n'; return 1;
+    }
+}
