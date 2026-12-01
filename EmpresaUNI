@@ -1,0 +1,236 @@
+IF DB_ID('EmpresaUNI') IS NULL
+    CREATE DATABASE EmpresaUNI;
+GO
+USE EmpresaUNI;
+
+CREATE TABLE dbo.Centros (
+    numero_centro CHAR(6) NOT NULL PRIMARY KEY,
+    nombre_centro VARCHAR(100) NOT NULL,
+    ciudad VARCHAR(60) NOT NULL
+);
+GO
+
+CREATE TABLE dbo.Empleados (
+    numero_empleado INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+    nombre VARCHAR(60) NOT NULL,
+    apellido_paterno VARCHAR(60) NOT NULL,
+    apellido_materno VARCHAR(60) NULL,
+    fecha_nacimiento DATE NOT NULL,
+    rfc CHAR(13) NULL,
+    numero_centro CHAR(6) NOT NULL,
+    puesto VARCHAR(80) NOT NULL,
+    descripcion_puesto VARCHAR(200) NOT NULL,
+    directivo BIT NOT NULL CONSTRAINT DF_Empleados_Directivo DEFAULT(0),
+    CONSTRAINT FK_Empleados_Centros FOREIGN KEY(numero_centro)
+        REFERENCES dbo.Centros(numero_centro)
+);
+GO
+
+CREATE TABLE dbo.Directivos (
+    numero_empleado INT NOT NULL PRIMARY KEY,
+    centro_supervisado CHAR(6) NOT NULL,
+    prestacion_combustible BIT NOT NULL DEFAULT(0),
+    CONSTRAINT FK_Directivos_Empleados FOREIGN KEY(numero_empleado)
+        REFERENCES dbo.Empleados(numero_empleado) ON DELETE CASCADE,
+    CONSTRAINT FK_Directivos_Centros FOREIGN KEY(centro_supervisado)
+        REFERENCES dbo.Centros(numero_centro)
+);
+GO
+
+CREATE OR ALTER FUNCTION dbo.fn_RFC_Simplificado
+(
+    @nombre VARCHAR(60), @paterno VARCHAR(60),
+    @materno VARCHAR(60), @fecha DATE
+)
+RETURNS CHAR(13)
+AS
+BEGIN
+    DECLARE @n VARCHAR(60)=UPPER(LTRIM(RTRIM(@nombre)));
+    DECLARE @p VARCHAR(60)=UPPER(LTRIM(RTRIM(@paterno)));
+    DECLARE @m VARCHAR(60)=UPPER(LTRIM(RTRIM(ISNULL(@materno,''))));
+    DECLARE @iniciales CHAR(4);
+    DECLARE @fechaTexto CHAR(6);
+    SET @iniciales =
+        LEFT(@p,1) +
+        CASE WHEN LEN(@p)>1 THEN SUBSTRING(@p,2,1) ELSE 'X' END +
+        CASE WHEN LEN(@m)>0 THEN LEFT(@m,1) ELSE 'X' END +
+        LEFT(@n,1);
+    SET @fechaTexto=CONVERT(CHAR(6),@fecha,12);
+    RETURN @iniciales + @fechaTexto + 'XXX';
+END;
+GO
+
+CREATE OR ALTER TRIGGER dbo.trg_Empleados_RFC
+ON dbo.Empleados
+AFTER INSERT, UPDATE
+AS
+BEGIN
+    SET NOCOUNT ON;
+    IF TRIGGER_NESTLEVEL() > 1 RETURN;
+    UPDATE e
+       SET rfc=dbo.fn_RFC_Simplificado(e.nombre,e.apellido_paterno,
+                                      e.apellido_materno,e.fecha_nacimiento)
+    FROM dbo.Empleados e
+    INNER JOIN inserted i ON e.numero_empleado=i.numero_empleado;
+END;
+GO
+
+SELECT
+    nombre,
+    apellido_paterno,
+    apellido_materno,
+    fecha_nacimiento,
+    COUNT(*) AS cantidad
+FROM dbo.Empleados
+GROUP BY
+    nombre,
+    apellido_paterno,
+    apellido_materno,
+    fecha_nacimiento
+HAVING COUNT(*) > 1;
+
+INSERT INTO dbo.Centros
+(
+    numero_centro,
+    nombre_centro,
+    ciudad
+)
+SELECT v.numero_centro,
+       v.nombre_centro,
+       v.ciudad
+FROM
+(
+    VALUES
+    ('000201', 'Tiendas Ángel Flores Ropa',    'Culiacán'),
+    ('000202', 'Tiendas Ángel Flores Muebles', 'Culiacán'),
+    ('000203', 'Tiendas Ángel Flores Cajas',   'Culiacán'),
+    ('049001', 'La Primavera Ropa',            'Culiacán'),
+    ('049002', 'La Primavera Muebles',         'Culiacán'),
+    ('049003', 'La Primavera Cajas',           'Culiacán')
+) AS v(numero_centro, nombre_centro, ciudad)
+WHERE NOT EXISTS
+(
+    SELECT 1
+    FROM dbo.Centros c
+    WHERE c.numero_centro = v.numero_centro
+);
+GO
+
+INSERT INTO dbo.Empleados
+(
+    nombre,
+    apellido_paterno,
+    apellido_materno,
+    fecha_nacimiento,
+    numero_centro,
+    puesto,
+    descripcion_puesto,
+    directivo
+)
+SELECT v.nombre,
+       v.apellido_paterno,
+       v.apellido_materno,
+       v.fecha_nacimiento,
+       v.numero_centro,
+       v.puesto,
+       v.descripcion_puesto,
+       v.directivo
+FROM
+(
+    VALUES
+    ('Jesús', 'Vega',    'Castro', '1988-03-26', '000201',
+     'Vendedor',    'Atiende clientes y realiza ventas', 0),
+    ('José',  'López',  'Pérez',  '1980-01-01', '049003',
+     'Gerente',     'Administra la operación del centro', 1),
+    ('María', 'García', 'Soto',   '1992-07-14', '000202',
+     'Auxiliar',    'Apoya en inventario y atención', 0),
+    ('Carlos','Ramírez','Díaz',   '1985-11-09', '000203',
+     'Cajero',      'Registra cobros y operaciones de caja', 0),
+    ('Ana',   'Torres', 'Ruiz',   '1990-05-22', '049001',
+     'Supervisora', 'Coordina actividades del centro', 1)
+) AS v
+(
+    nombre,
+    apellido_paterno,
+    apellido_materno,
+    fecha_nacimiento,
+    numero_centro,
+    puesto,
+    descripcion_puesto,
+    directivo
+)
+WHERE NOT EXISTS
+(
+    SELECT 1
+    FROM dbo.Empleados e
+    WHERE e.nombre = v.nombre
+      AND e.apellido_paterno = v.apellido_paterno
+      AND ISNULL(e.apellido_materno, '') = ISNULL(v.apellido_materno, '')
+      AND e.fecha_nacimiento = v.fecha_nacimiento
+);
+GO
+/* Los directivos supervisan un centro y pueden recibir combustible. */
+INSERT INTO dbo.Directivos
+(
+    numero_empleado,
+    centro_supervisado,
+    prestacion_combustible
+)
+SELECT e.numero_empleado,
+       v.centro_supervisado,
+       v.prestacion_combustible
+FROM
+(
+    VALUES
+    ('José', 'López', 'Pérez', '049003', 1),
+    ('Ana',  'Torres', 'Ruiz',  '049001', 0)
+) AS v
+(
+    nombre,
+    apellido_paterno,
+    apellido_materno,
+    centro_supervisado,
+    prestacion_combustible
+)
+INNER JOIN dbo.Empleados e
+    ON e.nombre = v.nombre
+   AND e.apellido_paterno = v.apellido_paterno
+   AND ISNULL(e.apellido_materno, '') = ISNULL(v.apellido_materno, '')
+WHERE NOT EXISTS
+(
+    SELECT 1
+    FROM dbo.Directivos d
+    WHERE d.numero_empleado = e.numero_empleado
+);
+GO
+
+CREATE UNIQUE INDEX UX_Empleados_Persona
+ON dbo.Empleados
+(
+    nombre,
+    apellido_paterno,
+    apellido_materno,
+    fecha_nacimiento
+);
+GO
+
+/* Reporte general solicitado en la actividad */
+SELECT e.numero_empleado,
+       CONCAT(e.nombre,' ',e.apellido_paterno,' ',ISNULL(e.apellido_materno,'')) AS nombre_completo,
+       e.fecha_nacimiento,e.rfc,c.nombre_centro,e.descripcion_puesto,
+       CASE WHEN e.directivo=1 THEN 'Sí' ELSE 'No' END AS es_directivo
+FROM dbo.Empleados e
+INNER JOIN dbo.Centros c ON e.numero_centro=c.numero_centro
+ORDER BY e.numero_empleado;
+GO
+
+/* Consulta de datos particulares de directivos */
+SELECT e.numero_empleado,e.nombre,e.apellido_paterno,
+       c.nombre_centro AS centro_asignado,
+       cs.nombre_centro AS centro_que_supervisa,
+       d.prestacion_combustible
+FROM dbo.Directivos d
+INNER JOIN dbo.Empleados e ON d.numero_empleado=e.numero_empleado
+INNER JOIN dbo.Centros c ON e.numero_centro=c.numero_centro
+INNER JOIN dbo.Centros cs ON d.centro_supervisado=cs.numero_centro;
+GO
